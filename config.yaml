@@ -60,6 +60,10 @@ taux_change:
   USD: 1.08
 
 alertes:
+  # true = résumé Telegram envoyé à CHAQUE passage (toutes les 2 h), même au-dessus du seuil
+  rapport_a_chaque_passage: true
+  # Nombre de combinaisons listées dans le résumé
+  lignes_rapport: 10
   # Après une alerte, nouvelle alerte seulement si le prix baisse encore de X € ...
   baisse_minimale_eur: 20
   # ... ou si le tarif est toujours sous le seuil après X heures (rappel)
