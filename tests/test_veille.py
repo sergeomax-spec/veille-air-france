@@ -18,6 +18,16 @@ def test_grille_et_dates_fixes():
     assert len(paires) == 4                          # 3 grille + 1 fixe
 
 
+def test_fenetre_20_jours_sejour_10_jours():
+    paires = construire_paires({"fenetre": {"actif": True, "premier_depart_jours": 0, "jours_max": 20,
+                                            "sejour_min_jours": 1, "sejour_max_jours": 10}}, AUJ, 500)
+    assert len(paires) == 155                                     # toutes les combinaisons possibles
+    assert all(AUJ <= a and r <= AUJ + dt.timedelta(days=20) for a, r in paires)
+    assert all(1 <= (r - a).days <= 10 for a, r in paires)
+    assert (AUJ, AUJ + dt.timedelta(days=10)) in paires
+    assert (AUJ + dt.timedelta(days=19), AUJ + dt.timedelta(days=20)) in paires
+
+
 def test_plafond_recherches():
     paires = construire_paires({"grille": {"actif": True, "premier_depart_jours": 1, "dernier_depart_jours": 300,
                                            "pas_jours": 1, "durees_sejour_jours": [7, 14]}}, AUJ, 25)
