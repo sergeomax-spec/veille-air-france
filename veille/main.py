@@ -63,6 +63,13 @@ def jour(d: dt.date) -> str:
     return d.strftime("%d/%m/%Y")
 
 
+JOURS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."]
+
+
+def jour_court(d: dt.date) -> str:
+    return f"{JOURS[d.weekday()]} {d:%d/%m}"
+
+
 class Limiteur:
     """Espace les départs de requêtes pour rester sous N requêtes par minute."""
 
@@ -147,6 +154,43 @@ def message_alerte(cfg: Config, a_signaler: list[Resultat], nb_paires: int, nb_o
     return sujet, "\n".join(blocs)
 
 
+def message_rapport(cfg: Config, resultats: list[Resultat], nb_offres: int, a_la_demande: bool,
+                    maintenant: dt.datetime) -> tuple[str, str]:
+    """Résumé envoyé à chaque passage ou sur demande : les N meilleurs tarifs, sous le seuil ou non."""
+    famille = cfg.famille_tarifaire or "toutes familles"
+    avec_prix = sorted((r for r in resultats if r.meilleure), key=lambda r: r.meilleure.prix_eur)
+    sous = [r for r in avec_prix if r.sous_seuil]
+    nb_erreurs = sum(1 for r in resultats if r.erreur)
+    origine = "🔎 Recherche demandée" if a_la_demande else "⏱ Passage automatique"
+    entete = (f"<b>✈️ Air France {cfg.origine} ⇄ {cfg.destination} — Economy {html.escape(famille)}</b>\n"
+              f"{origine} · {maintenant.astimezone(PARIS):%d/%m à %H:%M}\n"
+              f"{len(resultats)} combinaisons de dates · {nb_offres} offres comparées")
+    if nb_erreurs:
+        entete += f" · ⚠️ {nb_erreurs} en erreur"
+    if not avec_prix:
+        detail = (f"\n\nAucune offre {html.escape(famille)} trouvée."
+                  + (f"\nErreur : {html.escape((next(r.erreur for r in resultats if r.erreur) or '')[:200])}"
+                     if nb_erreurs else ""))
+        return f"Air France {cfg.origine}⇄{cfg.destination} : aucune offre", entete + detail
+
+    bilan = (f"\n🟢 <b>{len(sous)} combinaison(s) sous {euros(cfg.seuil_eur)}</b>" if sous
+             else f"\nAucune combinaison sous {euros(cfg.seuil_eur)} pour l'instant")
+    lignes = [entete, bilan, f"\n<b>Les {min(cfg.lignes_rapport, len(avec_prix))} meilleurs tarifs :</b>"]
+    for i, r in enumerate(avec_prix[:cfg.lignes_rapport], start=1):
+        o = r.meilleure
+        pastille = "🟢" if r.sous_seuil else "⚪️"
+        lien = lien_reservation(cfg.origine, cfg.destination, r.aller, r.retour, cfg.adultes)
+        ligne = (f"{i}. {pastille} <b>{euros(o.prix_eur)}</b> — {jour_court(r.aller)} → {jour_court(r.retour)} "
+                 f"({r.sejour} j)\n    {html.escape(' + '.join(o.vols_aller))} / "
+                 f"{html.escape(' + '.join(o.vols_retour) or '—')} · <a href=\"{lien}\">Réserver</a>")
+        if r.periode:
+            ligne += f" · 🔥 {html.escape(r.periode.libelle)}"
+        lignes.append(ligne)
+    lignes.append("\nEnvoyez /recherche pour relancer une recherche.")
+    sujet = f"✈️ Air France {cfg.origine}⇄{cfg.destination} dès {euros(avec_prix[0].meilleure.prix_eur)}"
+    return sujet, "\n".join(lignes)
+
+
 def ecrire_tableau(cfg: Config, resultats: list[Resultat], periodes, source: str,
                    maintenant: dt.datetime, plus_bas: dict) -> str:
     nb_offres = sum(r.nb_offres_af for r in resultats)
@@ -206,7 +250,7 @@ def ecrire_tableau(cfg: Config, resultats: list[Resultat], periodes, source: str
     return texte
 
 
-def executer(source_forcee: str | None = None) -> int:
+def executer(source_forcee: str | None = None, a_la_demande: bool = False) -> int:
     cfg = charger_config()
     periodes = charger_haute_saison()
     source = source_forcee or cfg.fournisseur
@@ -254,7 +298,16 @@ def executer(source_forcee: str | None = None) -> int:
             a_signaler.append(r)
         elif r.meilleure and not r.sous_seuil:
             etat["alertes"].pop(r.cle, None)  # repassé au-dessus : la prochaine baisse sera signalée
-    if a_signaler:
+    en_panne = bool(resultats) and all(r.erreur for r in resultats)
+    if (a_la_demande or cfg.rapport_a_chaque_passage) and not (en_panne and not a_la_demande):
+        # Résumé complet (passage automatique ou recherche demandée par Telegram)
+        sujet, corps = message_rapport(cfg, resultats, nb_offres, a_la_demande, maintenant)
+        canaux = notifications.envoyer(sujet, corps)
+        print(f"Résumé envoyé ({', '.join(canaux) or 'aucun canal'})")
+        if canaux or source == "simulation":
+            for r in a_signaler:
+                etat["alertes"][r.cle] = {"prix_eur": r.meilleure.prix_eur, "horodatage": maintenant.isoformat()}
+    elif a_signaler:
         sujet, corps = message_alerte(cfg, a_signaler, len(resultats), nb_offres)
         canaux = notifications.envoyer(sujet, corps)
         print(f"Alerte envoyée ({', '.join(canaux) or 'aucun canal'}) pour {len(a_signaler)} date(s)")
@@ -289,8 +342,10 @@ def executer(source_forcee: str | None = None) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--simulation", action="store_true", help="données fictives, sans appel API")
+    parser.add_argument("--a-la-demande", action="store_true",
+                        help="recherche lancée par l'utilisateur : le résumé est toujours envoyé")
     args = parser.parse_args()
-    sys.exit(executer("simulation" if args.simulation else None))
+    sys.exit(executer("simulation" if args.simulation else None, a_la_demande=args.a_la_demande))
 
 
 if __name__ == "__main__":
