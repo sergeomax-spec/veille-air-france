@@ -11,7 +11,9 @@ import datetime as dt
 import html
 import os
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
@@ -24,6 +26,8 @@ from .sources import SOURCES, ErreurSource
 
 PARIS = ZoneInfo("Europe/Paris")
 FICHIER_TABLEAU = RACINE / "TABLEAU_DE_BORD.md"
+MAX_LIGNES_TABLEAU = 30
+MAX_DATES_PAR_ALERTE = 10
 
 
 @dataclass
@@ -34,6 +38,7 @@ class Resultat:
     periode: PeriodeHauteSaison | None
     meilleure: Offre | None
     erreur: str | None = None
+    nb_offres_af: int = 0
 
     @property
     def cle(self) -> str:
@@ -42,6 +47,10 @@ class Resultat:
     @property
     def sous_seuil(self) -> bool:
         return self.meilleure is not None and self.meilleure.prix_eur < self.seuil
+
+    @property
+    def sejour(self) -> int:
+        return (self.retour - self.aller).days
 
 
 def euros(x: float | None) -> str:
@@ -54,33 +63,63 @@ def jour(d: dt.date) -> str:
     return d.strftime("%d/%m/%Y")
 
 
+class Limiteur:
+    """Espace les départs de requêtes pour rester sous N requêtes par minute."""
+
+    def __init__(self, par_minute: int):
+        self.intervalle = 60.0 / par_minute
+        self.verrou = threading.Lock()
+        self.prochain = 0.0
+
+    def attendre(self) -> None:
+        with self.verrou:
+            maintenant = time.monotonic()
+            depart = max(maintenant, self.prochain)
+            self.prochain = depart + self.intervalle
+        time.sleep(max(0.0, depart - maintenant))
+
+
 def interroger(cfg: Config, periodes, source: str) -> list[Resultat]:
     rechercher = SOURCES[source]
-    session = requests.Session()
-    resultats = []
-    for aller, retour in cfg.paires:
+    local = threading.local()
+    limiteur = Limiteur(cfg.requetes_par_minute) if source != "simulation" else None
+
+    def une_paire(paire: tuple[dt.date, dt.date]) -> Resultat:
+        aller, retour = paire
         seuil, periode = seuil_pour(aller, retour, periodes, cfg.seuil_eur)
+        if not hasattr(local, "session"):
+            local.session = requests.Session()
         try:
-            offres = [o for o in rechercher(cfg, aller, retour, session) if o.uniquement_compagnie]
+            if limiteur:
+                limiteur.attendre()
+            offres = [o for o in rechercher(cfg, aller, retour, local.session) if o.uniquement_compagnie]
             meilleure = min(offres, key=lambda o: o.prix_eur) if offres else None
-            resultats.append(Resultat(aller, retour, seuil, periode, meilleure))
-            print(f"{jour(aller)} → {jour(retour)} : "
-                  f"{euros(meilleure.prix_eur) if meilleure else 'aucune offre AF'} (seuil {euros(seuil)})")
+            return Resultat(aller, retour, seuil, periode, meilleure, nb_offres_af=len(offres))
         except (ErreurSource, requests.RequestException, ValueError) as e:
-            resultats.append(Resultat(aller, retour, seuil, periode, None, erreur=str(e)))
-            print(f"{jour(aller)} → {jour(retour)} : ERREUR {e}")
-        if source != "simulation":
-            time.sleep(1.5)
+            return Resultat(aller, retour, seuil, periode, None, erreur=str(e))
+
+    with ThreadPoolExecutor(max_workers=cfg.requetes_paralleles) as pool:
+        resultats = list(pool.map(une_paire, cfg.paires))
+
+    for r in resultats:
+        if r.erreur:
+            print(f"{jour(r.aller)} → {jour(r.retour)} : ERREUR {r.erreur}")
+        else:
+            print(f"{jour(r.aller)} → {jour(r.retour)} ({r.sejour} j) : "
+                  f"{euros(r.meilleure.prix_eur) if r.meilleure else 'aucune offre AF'} "
+                  f"[{r.nb_offres_af} offre(s) AF] (seuil {euros(r.seuil)})")
     return resultats
 
 
-def message_alerte(cfg: Config, a_signaler: list[Resultat]) -> tuple[str, str]:
-    meilleur = min(r.meilleure.prix_eur for r in a_signaler)
+def message_alerte(cfg: Config, a_signaler: list[Resultat], nb_paires: int, nb_offres: int) -> tuple[str, str]:
+    tries = sorted(a_signaler, key=lambda r: r.meilleure.prix_eur)
+    meilleur = tries[0].meilleure.prix_eur
     sujet = f"✈️ Air France {cfg.origine}⇄{cfg.destination} dès {euros(meilleur)}"
-    blocs = [f"<b>✈️ Air France {cfg.origine} ⇄ {cfg.destination} — tarif sous le seuil</b>"]
-    for r in sorted(a_signaler, key=lambda r: r.meilleure.prix_eur):
+    blocs = [f"<b>✈️ Air France {cfg.origine} ⇄ {cfg.destination} — tarif sous le seuil</b>\n"
+             f"{nb_paires} combinaisons de dates · {nb_offres} offres Air France comparées"]
+    for r in tries[:MAX_DATES_PAR_ALERTE]:
         o = r.meilleure
-        bloc = (f"\n<b>{jour(r.aller)} → {jour(r.retour)} : {euros(o.prix_eur)}</b> "
+        bloc = (f"\n<b>{jour(r.aller)} → {jour(r.retour)} ({r.sejour} j) : {euros(o.prix_eur)}</b> "
                 f"(seuil {euros(r.seuil)})\n{html.escape(o.resume())}")
         if o.devise != "EUR":
             bloc += f"\nPrix source : {o.prix_origine:,.0f} {o.devise}".replace(",", " ")
@@ -91,41 +130,51 @@ def message_alerte(cfg: Config, a_signaler: list[Resultat]) -> tuple[str, str]:
                 bloc += f" — réf. {euros(r.periode.tarif_reference_eur)} ({'+' if ecart >= 0 else '−'}{euros(abs(ecart))})"
         bloc += f'\n<a href="{lien_reservation(cfg.origine, cfg.destination, r.aller, r.retour)}">Voir / réserver</a>'
         blocs.append(bloc)
+    if len(tries) > MAX_DATES_PAR_ALERTE:
+        blocs.append(f"\n… et {len(tries) - MAX_DATES_PAR_ALERTE} autre(s) date(s) sous le seuil "
+                     f"(voir TABLEAU_DE_BORD.md)")
     return sujet, "\n".join(blocs)
 
 
 def ecrire_tableau(cfg: Config, resultats: list[Resultat], periodes, source: str,
-                   maintenant: dt.datetime) -> str:
-    histo = stockage.lire_historique()
-    plus_bas: dict[str, float] = {}
-    for l in histo:
-        if l.get("prix_eur"):
-            cle = f"{l['aller']}_{l['retour']}"
-            plus_bas[cle] = min(plus_bas.get(cle, float("inf")), float(l["prix_eur"]))
+                   maintenant: dt.datetime, plus_bas: dict) -> str:
+    nb_offres = sum(r.nb_offres_af for r in resultats)
+    nb_erreurs = sum(1 for r in resultats if r.erreur)
+    avec_prix = sorted((r for r in resultats if r.meilleure), key=lambda r: r.meilleure.prix_eur)
+    sous = [r for r in avec_prix if r.sous_seuil]
 
     lignes = [
         f"# ✈️ Veille Air France {cfg.origine} ⇄ {cfg.destination} (aller-retour)",
         "",
         f"**Dernier passage :** {maintenant.astimezone(PARIS):%d/%m/%Y à %H:%M} (heure de Paris) · "
-        f"**Source :** {source} · **Seuil par défaut :** {euros(cfg.seuil_eur)} · "
-        f"{cfg.adultes} adulte(s), {cfg.cabine}, ≤ {cfg.max_correspondances} correspondance(s)",
+        f"**Source :** {source} · **Seuil par défaut :** {euros(cfg.seuil_eur)}",
+        "",
+        f"**Couverture :** {len(resultats)} combinaisons de dates testées "
+        f"(aller et retour d'ici 20 jours, séjour ≤ 10 jours) · **{nb_offres} offres Air France comparées**"
+        + (f" · ⚠️ {nb_erreurs} recherche(s) en erreur" if nb_erreurs else ""),
         "",
     ]
-    sous = [r for r in resultats if r.sous_seuil]
-    lignes.append(f"### 🟢 {len(sous)} date(s) sous le seuil" if sous else "### Aucune date sous le seuil pour l'instant")
-    lignes += ["", "| Aller (NSI) | Retour (CDG) | Meilleur prix AF | Seuil | Plus bas vu | Vols | Haute saison |",
-               "|---|---|---:|---:|---:|---|---|"]
-    for r in sorted(resultats, key=lambda r: (r.meilleure is None, r.meilleure.prix_eur if r.meilleure else 0)):
-        if r.erreur:
-            prix, vols = "⚠️ erreur", html.escape(r.erreur[:60])
-        elif r.meilleure:
-            prix = ("🟢 **" + euros(r.meilleure.prix_eur) + "**") if r.sous_seuil else euros(r.meilleure.prix_eur)
-            vols = " + ".join(r.meilleure.vols_aller) + " / " + (" + ".join(r.meilleure.vols_retour) or "—")
-        else:
-            prix, vols = "aucune offre AF", "—"
-        saison = r.periode.libelle if r.periode else ""
-        lignes.append(f"| {jour(r.aller)} | {jour(r.retour)} | {prix} | {euros(r.seuil)} | "
-                      f"{euros(plus_bas.get(r.cle))} | {vols} | {saison} |")
+    if avec_prix:
+        m = avec_prix[0]
+        lignes += [f"### 🏆 Meilleur tarif : {euros(m.meilleure.prix_eur)} — "
+                   f"{jour(m.aller)} → {jour(m.retour)} ({m.sejour} j)", ""]
+    lignes.append(f"### 🟢 {len(sous)} combinaison(s) sous le seuil" if sous
+                  else "### Aucune combinaison sous le seuil pour l'instant")
+    lignes += ["", f"_Les {MAX_LIGNES_TABLEAU} tarifs les plus bas :_", "",
+               "| Aller (NSI) | Retour (CDG) | Séjour | Meilleur prix AF | Seuil | Plus bas vu | Vols | Haute saison |",
+               "|---|---|---:|---:|---:|---:|---|---|"]
+    for r in avec_prix[:MAX_LIGNES_TABLEAU]:
+        prix = ("🟢 **" + euros(r.meilleure.prix_eur) + "**") if r.sous_seuil else euros(r.meilleure.prix_eur)
+        vols = " + ".join(r.meilleure.vols_aller) + " / " + (" + ".join(r.meilleure.vols_retour) or "—")
+        bas = (plus_bas.get(r.cle) or {}).get("prix_eur")
+        lignes.append(f"| {jour(r.aller)} | {jour(r.retour)} | {r.sejour} j | {prix} | {euros(r.seuil)} | "
+                      f"{euros(bas)} | {vols} | {r.periode.libelle if r.periode else ''} |")
+    sans_offre = sum(1 for r in resultats if not r.meilleure and not r.erreur)
+    if sans_offre:
+        lignes += ["", f"_{sans_offre} combinaison(s) sans aucune offre Air France disponible._"]
+    if nb_erreurs:
+        exemple = next(r.erreur for r in resultats if r.erreur)
+        lignes += ["", f"⚠️ Exemple d'erreur : `{html.escape(exemple[:150])}`"]
 
     lignes += ["", "## 🔥 Tarifs haute saison saisis", ""]
     if periodes:
@@ -152,12 +201,29 @@ def executer(source_forcee: str | None = None) -> int:
         print(f"Source inconnue : {source} (choix : {', '.join(SOURCES)})")
         return 2
     maintenant = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-    print(f"Veille {cfg.origine}⇄{cfg.destination} — {len(cfg.paires)} couple(s) de dates — source {source}")
+    print(f"Veille {cfg.origine}⇄{cfg.destination} — {len(cfg.paires)} combinaison(s) de dates — source {source}")
 
+    debut = time.monotonic()
     resultats = interroger(cfg, periodes, source)
-    etat = stockage.charger_etat()
+    nb_offres = sum(r.nb_offres_af for r in resultats)
+    print(f"→ {nb_offres} offres Air France comparées en {time.monotonic() - debut:.0f} s")
 
-    # Historique
+    etat = stockage.charger_etat()
+    etat.setdefault("alertes", {})
+    plus_bas = etat.setdefault("plus_bas", {})
+
+    # Plus bas prix vu par combinaison (on oublie les dates passées)
+    for r in resultats:
+        if r.meilleure and r.meilleure.prix_eur < (plus_bas.get(r.cle) or {}).get("prix_eur", float("inf")):
+            plus_bas[r.cle] = {"prix_eur": r.meilleure.prix_eur, "horodatage": maintenant.isoformat()}
+    aujourdhui = maintenant.astimezone(PARIS).date().isoformat()
+    etat["plus_bas"] = plus_bas = {k: v for k, v in plus_bas.items() if k.split("_")[0] >= aujourdhui}
+
+    # Historique allégé : meilleur tarif du passage + toutes les combinaisons sous le seuil
+    avec_prix = sorted((r for r in resultats if r.meilleure), key=lambda r: r.meilleure.prix_eur)
+    a_garder = {r.cle: r for r in avec_prix if r.sous_seuil}
+    if avec_prix:
+        a_garder.setdefault(avec_prix[0].cle, avec_prix[0])
     stockage.ajouter_historique([{
         "horodatage": maintenant.isoformat(), "aller": r.aller.isoformat(), "retour": r.retour.isoformat(),
         "prix_eur": r.meilleure.prix_eur, "prix_origine": r.meilleure.prix_origine,
@@ -165,7 +231,7 @@ def executer(source_forcee: str | None = None) -> int:
         "vols": " + ".join(r.meilleure.vols_aller) + " / " + " + ".join(r.meilleure.vols_retour),
         "seuil_eur": r.seuil, "sous_seuil": int(r.sous_seuil),
         "periode_haute_saison": r.periode.libelle if r.periode else "", "source": source,
-    } for r in resultats if r.meilleure], cfg.historique_jours, maintenant=maintenant)
+    } for r in a_garder.values()], cfg.historique_jours, maintenant=maintenant)
 
     # Alertes (anti-doublons)
     a_signaler = []
@@ -176,7 +242,7 @@ def executer(source_forcee: str | None = None) -> int:
         elif r.meilleure and not r.sous_seuil:
             etat["alertes"].pop(r.cle, None)  # repassé au-dessus : la prochaine baisse sera signalée
     if a_signaler:
-        sujet, corps = message_alerte(cfg, a_signaler)
+        sujet, corps = message_alerte(cfg, a_signaler, len(resultats), nb_offres)
         canaux = notifications.envoyer(sujet, corps)
         print(f"Alerte envoyée ({', '.join(canaux) or 'aucun canal'}) pour {len(a_signaler)} date(s)")
         if canaux or source == "simulation":
@@ -195,9 +261,11 @@ def executer(source_forcee: str | None = None) -> int:
     else:
         etat["echecs_consecutifs"] = 0
     etat["dernier_passage"] = maintenant.isoformat()
+    etat["dernier_bilan"] = {"combinaisons": len(resultats), "offres_af": nb_offres,
+                             "erreurs": sum(1 for r in resultats if r.erreur)}
     stockage.enregistrer_etat(etat)
 
-    tableau = ecrire_tableau(cfg, resultats, periodes, source, maintenant)
+    tableau = ecrire_tableau(cfg, resultats, periodes, source, maintenant, plus_bas)
     resume = os.environ.get("GITHUB_STEP_SUMMARY")
     if resume:
         with open(resume, "a", encoding="utf-8") as f:
