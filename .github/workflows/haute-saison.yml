@@ -1,0 +1,72 @@
+name: Ajouter / supprimer un tarif haute saison
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Action"
+        type: choice
+        options: [ajouter, supprimer]
+        default: ajouter
+      libelle:
+        description: "Nom de la période (ex. : Été 2027, Noël 2027)"
+        required: true
+      date_debut:
+        description: "Début (AAAA-MM-JJ) — inutile pour supprimer"
+        required: false
+      date_fin:
+        description: "Fin (AAAA-MM-JJ) — inutile pour supprimer"
+        required: false
+      tarif_reference_eur:
+        description: "Tarif haute saison constaté / de référence (€, aller-retour)"
+        required: false
+      seuil_alerte_eur:
+        description: "Seuil d'alerte pour cette période (€). Vide = seuil par défaut (1400)"
+        required: false
+      notes:
+        description: "Notes (facultatif)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: depot-veille
+  cancel-in-progress: false
+
+jobs:
+  saison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install PyYAML
+      - name: Mise à jour de haute_saison.csv
+        env:
+          ACTION: ${{ inputs.action }}
+          LIBELLE: ${{ inputs.libelle }}
+          DEBUT: ${{ inputs.date_debut }}
+          FIN: ${{ inputs.date_fin }}
+          TARIF: ${{ inputs.tarif_reference_eur }}
+          SEUIL: ${{ inputs.seuil_alerte_eur }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          if [ "$ACTION" = "supprimer" ]; then
+            python -m veille.saison supprimer --libelle "$LIBELLE"
+          else
+            python -m veille.saison ajouter --libelle "$LIBELLE" --debut "$DEBUT" --fin "$FIN" \
+              --tarif "$TARIF" --seuil "$SEUIL" --notes "$NOTES"
+          fi
+          python -m veille.saison lister
+      - name: Enregistrement
+        run: |
+          git config user.name  "veille-bot"
+          git config user.email "veille-bot@users.noreply.github.com"
+          git add haute_saison.csv
+          git diff --cached --quiet || { git commit -m "Haute saison : $ACTION « $LIBELLE »"; git pull --rebase; git push; }
+        env:
+          ACTION: ${{ inputs.action }}
+          LIBELLE: ${{ inputs.libelle }}
