@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import email.utils
 import os
 import random
+import time
 
 import requests
 
@@ -15,6 +17,21 @@ CLASSES_SERPAPI = {"economy": 1, "premium_economy": 2, "business": 3, "first": 4
 
 class ErreurSource(RuntimeError):
     pass
+
+
+def _attente_limite(reset: str | None) -> float:
+    """Secondes à attendre d'après l'en-tête ratelimit-reset (date HTTP ou secondes)."""
+    if not reset:
+        return 10.0
+    try:
+        return min(max(float(reset), 1.0), 60.0)
+    except ValueError:
+        pass
+    try:
+        fin = email.utils.parsedate_to_datetime(reset)
+        return min(max((fin - dt.datetime.now(dt.timezone.utc)).total_seconds(), 1.0), 60.0)
+    except (TypeError, ValueError):
+        return 10.0
 
 
 def _heure(iso: str) -> str:
@@ -38,19 +55,24 @@ def rechercher_duffel(cfg: Config, aller: dt.date, retour: dt.date, session: req
         "cabin_class": cfg.cabine,
         "max_connections": cfg.max_correspondances,
     }}
-    r = session.post(
-        "https://api.duffel.com/air/offer_requests",
-        params={"return_offers": "true", "supplier_timeout": "30000"},
-        json=corps,
-        headers={
-            "Authorization": f"Bearer {jeton}",
-            "Duffel-Version": "v2",
-            "Accept": "application/json",
-            "Accept-Encoding": "gzip",
-            "Content-Type": "application/json",
-        },
-        timeout=90,
-    )
+    for tentative in range(4):
+        r = session.post(
+            "https://api.duffel.com/air/offer_requests",
+            params={"return_offers": "true", "supplier_timeout": "20000"},
+            json=corps,
+            headers={
+                "Authorization": f"Bearer {jeton}",
+                "Duffel-Version": "v2",
+                "Accept": "application/json",
+                "Accept-Encoding": "gzip",
+                "Content-Type": "application/json",
+            },
+            timeout=90,
+        )
+        if r.status_code != 429:
+            break
+        attente = _attente_limite(r.headers.get("ratelimit-reset"))
+        time.sleep(attente + tentative * 5)
     if r.status_code >= 400:
         raise ErreurSource(f"Duffel HTTP {r.status_code} : {r.text[:300]}")
 
