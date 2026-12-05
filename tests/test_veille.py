@@ -76,3 +76,47 @@ def test_famille_standard_et_lien_air_france():
     assert bonne_famille(Offre(900, 900, "EUR"), "Standard")          # famille inconnue : conservée
     lien = lien_reservation("NSI", "CDG", dt.date(2026, 12, 12), dt.date(2026, 12, 19))
     assert "connections=NSI:A:20261212%3ECDG:A-CDG:A:20261219%3ENSI:A" in lien
+
+
+def test_commandes_telegram(monkeypatch):
+    from veille import commandes
+
+    class Rep:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): pass
+        def json(self): return self.data
+
+    appels = []
+    def faux_get(url, params=None, timeout=None):
+        appels.append(params)
+        if "offset" in (params or {}):
+            return Rep({"result": []})
+        return Rep({"result": [
+            {"update_id": 10, "message": {"chat": {"id": 999}, "text": "/recherche"}},      # inconnu : ignoré
+            {"update_id": 11, "message": {"chat": {"id": 123}, "text": "Recherche"}},
+        ]})
+    monkeypatch.setattr(commandes.requests, "get", faux_get)
+    assert commandes.lire_commandes("jeton", "123") == (True, False)
+    assert appels[-1]["offset"] == 12                                       # messages marqués comme lus
+
+    def faux_get_inconnu(url, params=None, timeout=None):
+        if "offset" in (params or {}):
+            return Rep({"result": []})
+        return Rep({"result": [{"update_id": 5, "message": {"chat": {"id": 999}, "text": "/recherche"}}]})
+    monkeypatch.setattr(commandes.requests, "get", faux_get_inconnu)
+    assert commandes.lire_commandes("jeton", "123") == (False, False)
+
+
+def test_rapport_telegram():
+    from veille.main import Resultat, message_rapport
+    from veille.config import charger_config
+    from veille.offres import Offre
+    cfg = charger_config(aujourdhui=AUJ)
+    res = [Resultat(dt.date(2026, 12, 12), dt.date(2026, 12, 20), 1400, None,
+                    Offre(1159, 1159, "EUR", ["AF 901"], ["AF 900"], marque="Standard"), nb_offres_af=1),
+           Resultat(dt.date(2026, 12, 13), dt.date(2026, 12, 21), 1400, None,
+                    Offre(1500, 1500, "EUR", ["AF 901"], ["AF 900"], marque="Standard"), nb_offres_af=1)]
+    sujet, corps = message_rapport(cfg, res, 2, True, dt.datetime(2026, 12, 6, 10, tzinfo=dt.timezone.utc))
+    assert "1\u202f159 €" in sujet and "🔎 Recherche demandée" in corps
+    assert corps.index("1\u202f159 €") < corps.index("1\u202f500 €")                   # ordre croissant
+    assert "sam. 12/12" in corps and "wwws.airfrance.fr" in corps and "🟢" in corps and "⚪️" in corps
