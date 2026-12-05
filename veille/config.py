@@ -51,6 +51,7 @@ class Config:
     historique_jours: int = 180
     requetes_paralleles: int = 4
     requetes_par_minute: int = 55
+    famille_tarifaire: str = ""
 
 
 def _date(valeur) -> dt.date:
@@ -126,6 +127,7 @@ def charger_config(chemin: Path = FICHIER_CONFIG, aujourdhui: dt.date | None = N
         historique_jours=int(brut.get("historique_jours", 180)),
         requetes_paralleles=max(1, int(brut.get("requetes_paralleles", 4))),
         requetes_par_minute=max(1, int(brut.get("requetes_par_minute", 55))),
+        famille_tarifaire=str(brut.get("famille_tarifaire") or "").strip(),
     )
 
 
