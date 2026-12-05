@@ -1,6 +1,6 @@
 # ✈️ Veille Air France NSI ⇄ CDG (aller-retour)
 
-**Dernier passage :** 05/12/2026 à 23:34 (heure de Paris) · **Source :** simulation · **Seuil par défaut :** 1 400 € · 1 adulte(s), economy, ≤ 1 correspondance(s)
+**Dernier passage :** 05/12/2026 à 23:58 (heure de Paris) · **Source :** simulation · **Seuil par défaut :** 1 400 € · 1 adulte(s), economy, ≤ 1 correspondance(s)
 
 ### 🟢 8 date(s) sous le seuil
 
