@@ -52,6 +52,8 @@ class Config:
     requetes_paralleles: int = 4
     requetes_par_minute: int = 55
     famille_tarifaire: str = ""
+    rapport_a_chaque_passage: bool = True
+    lignes_rapport: int = 10
 
 
 def _date(valeur) -> dt.date:
@@ -128,6 +130,8 @@ def charger_config(chemin: Path = FICHIER_CONFIG, aujourdhui: dt.date | None = N
         requetes_paralleles=max(1, int(brut.get("requetes_paralleles", 4))),
         requetes_par_minute=max(1, int(brut.get("requetes_par_minute", 55))),
         famille_tarifaire=str(brut.get("famille_tarifaire") or "").strip(),
+        rapport_a_chaque_passage=bool(alertes.get("rapport_a_chaque_passage", True)),
+        lignes_rapport=max(1, int(alertes.get("lignes_rapport", 10))),
     )
 
 
