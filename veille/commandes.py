@@ -30,12 +30,15 @@ def lire_commandes(jeton: str, chat_autorise: str) -> tuple[bool, bool]:
     r.raise_for_status()
     mises_a_jour = r.json().get("result") or []
     if not mises_a_jour:
+        print("Diagnostic : 0 message en attente pour ce bot")
         return False, False
 
     recherche = aide = False
+    inconnus = 0
     for maj in mises_a_jour:
         message = maj.get("message") or {}
         if str((message.get("chat") or {}).get("id")) != str(chat_autorise):
+            inconnus += 1
             continue  # message d'un inconnu : ignoré
         texte = (message.get("text") or "").strip().lower().split("@")[0]
         premier_mot = texte.split()[0] if texte else ""
@@ -44,6 +47,8 @@ def lire_commandes(jeton: str, chat_autorise: str) -> tuple[bool, bool]:
         elif premier_mot in MOTS_AIDE or premier_mot:
             aide = True
 
+    print(f"Diagnostic : {len(mises_a_jour)} message(s) reçu(s), dont {inconnus} venant "
+          f"d'une autre conversation que TELEGRAM_CHAT_ID")
     # Confirme la lecture : Telegram ne renverra plus ces messages
     dernier = max(m["update_id"] for m in mises_a_jour)
     requests.get(f"{base}/getUpdates", params={"offset": dernier + 1, "timeout": 0}, timeout=30)
