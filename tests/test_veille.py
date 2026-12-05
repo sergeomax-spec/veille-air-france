@@ -64,3 +64,15 @@ def test_csv_aller_retour(tmp_path):
                                                  1650, None, "test")], f)
     p = charger_haute_saison(f)[0]
     assert p.tarif_reference_eur == 1650 and p.seuil_alerte_eur is None and p.libelle == "Été 2027"
+
+
+def test_famille_standard_et_lien_air_france():
+    from veille.main import bonne_famille
+    from veille.offres import Offre, lien_reservation
+    std = Offre(1100, 1100, "EUR", marque="Standard")
+    assert bonne_famille(std, "Standard")
+    assert not bonne_famille(Offre(950, 950, "EUR", marque="Light"), "Standard")
+    assert not bonne_famille(Offre(1000, 1000, "EUR", marque="Light / Standard"), "Standard")
+    assert bonne_famille(Offre(900, 900, "EUR"), "Standard")          # famille inconnue : conservée
+    lien = lien_reservation("NSI", "CDG", dt.date(2026, 12, 12), dt.date(2026, 12, 19))
+    assert "connections=NSI:A:20261212%3ECDG:A-CDG:A:20261219%3ENSI:A" in lien
