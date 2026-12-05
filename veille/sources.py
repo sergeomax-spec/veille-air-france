@@ -34,6 +34,14 @@ def _attente_limite(reset: str | None) -> float:
         return 10.0
 
 
+def _marque(noms: list) -> str:
+    """Famille tarifaire de l'aller-retour : 'Standard', ou 'Light / Standard' si elles diffèrent."""
+    propres = [str(n).strip() for n in noms if n]
+    if not propres:
+        return ""
+    return propres[0] if len(set(p.lower() for p in propres)) == 1 else " / ".join(propres)
+
+
 def _heure(iso: str) -> str:
     try:
         return dt.datetime.fromisoformat(iso).strftime("%d/%m %H:%M")
@@ -105,6 +113,7 @@ def rechercher_duffel(cfg: Config, aller: dt.date, retour: dt.date, session: req
             depart_aller=depart(tranches[0]), depart_retour=depart(tranches[1]),
             escales=max(len(t.get("segments") or []) - 1 for t in tranches),
             uniquement_compagnie=que_af,
+            marque=_marque([t.get("fare_brand_name") for t in tranches]),
         ))
     return offres
 
@@ -153,11 +162,12 @@ def rechercher_simulation(cfg: Config, aller: dt.date, retour: dt.date, session)
     """Données fictives pour tester l'outil sans clé API (python -m veille.main --simulation)."""
     graine = random.Random(f"{aller}{retour}{dt.datetime.now():%Y%m%d%H}")
     offres = []
-    for _ in range(3):
-        prix = round(graine.uniform(1150, 1900), 2)
+    for marque, mini, maxi in (("Light", 950, 1600), ("Standard", 1050, 1700), ("Flex", 1250, 1900)):
+        prix = round(graine.uniform(mini, maxi), 2)
         offres.append(Offre(prix_eur=prix, prix_origine=prix, devise="EUR",
                             vols_aller=["AF 901"], vols_retour=["AF 900"],
-                            depart_aller=f"{aller:%d/%m} 23:10", depart_retour=f"{retour:%d/%m} 10:45"))
+                            depart_aller=f"{aller:%d/%m} 23:15", depart_retour=f"{retour:%d/%m} 12:00",
+                            marque=marque))
     offres.append(Offre(prix_eur=900, prix_origine=900, devise="EUR",
                         vols_aller=["SN 370", "AF 1041"], uniquement_compagnie=False))
     return offres
