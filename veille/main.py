@@ -79,6 +79,16 @@ class Limiteur:
         time.sleep(max(0.0, depart - maintenant))
 
 
+def bonne_famille(offre: Offre, famille: str) -> bool:
+    """Vrai si l'aller ET le retour sont dans la famille tarifaire voulue (ex. Standard).
+
+    Une offre sans famille connue (source qui ne la fournit pas) est conservée.
+    """
+    if not famille or not offre.marque:
+        return True
+    return all(m.strip().lower() == famille.lower() for m in offre.marque.split("/"))
+
+
 def interroger(cfg: Config, periodes, source: str) -> list[Resultat]:
     rechercher = SOURCES[source]
     local = threading.local()
@@ -92,7 +102,8 @@ def interroger(cfg: Config, periodes, source: str) -> list[Resultat]:
         try:
             if limiteur:
                 limiteur.attendre()
-            offres = [o for o in rechercher(cfg, aller, retour, local.session) if o.uniquement_compagnie]
+            offres = [o for o in rechercher(cfg, aller, retour, local.session)
+                      if o.uniquement_compagnie and bonne_famille(o, cfg.famille_tarifaire)]
             meilleure = min(offres, key=lambda o: o.prix_eur) if offres else None
             return Resultat(aller, retour, seuil, periode, meilleure, nb_offres_af=len(offres))
         except (ErreurSource, requests.RequestException, ValueError) as e:
@@ -115,7 +126,7 @@ def message_alerte(cfg: Config, a_signaler: list[Resultat], nb_paires: int, nb_o
     tries = sorted(a_signaler, key=lambda r: r.meilleure.prix_eur)
     meilleur = tries[0].meilleure.prix_eur
     sujet = f"✈️ Air France {cfg.origine}⇄{cfg.destination} dès {euros(meilleur)}"
-    blocs = [f"<b>✈️ Air France {cfg.origine} ⇄ {cfg.destination} — tarif sous le seuil</b>\n"
+    blocs = [f"<b>✈️ Air France {cfg.origine} ⇄ {cfg.destination} — {cfg.famille_tarifaire or 'tarif'} sous le seuil</b>\n"
              f"{nb_paires} combinaisons de dates · {nb_offres} offres Air France comparées"]
     for r in tries[:MAX_DATES_PAR_ALERTE]:
         o = r.meilleure
@@ -128,7 +139,7 @@ def message_alerte(cfg: Config, a_signaler: list[Resultat], nb_paires: int, nb_o
             if r.periode.tarif_reference_eur:
                 ecart = o.prix_eur - r.periode.tarif_reference_eur
                 bloc += f" — réf. {euros(r.periode.tarif_reference_eur)} ({'+' if ecart >= 0 else '−'}{euros(abs(ecart))})"
-        bloc += f'\n<a href="{lien_reservation(cfg.origine, cfg.destination, r.aller, r.retour)}">Voir / réserver</a>'
+        bloc += f'\n<a href="{lien_reservation(cfg.origine, cfg.destination, r.aller, r.retour, cfg.adultes)}">Voir / réserver</a>'
         blocs.append(bloc)
     if len(tries) > MAX_DATES_PAR_ALERTE:
         blocs.append(f"\n… et {len(tries) - MAX_DATES_PAR_ALERTE} autre(s) date(s) sous le seuil "
@@ -147,7 +158,8 @@ def ecrire_tableau(cfg: Config, resultats: list[Resultat], periodes, source: str
         f"# ✈️ Veille Air France {cfg.origine} ⇄ {cfg.destination} (aller-retour)",
         "",
         f"**Dernier passage :** {maintenant.astimezone(PARIS):%d/%m/%Y à %H:%M} (heure de Paris) · "
-        f"**Source :** {source} · **Seuil par défaut :** {euros(cfg.seuil_eur)}",
+        f"**Source :** {source} · **Seuil par défaut :** {euros(cfg.seuil_eur)} · "
+        f"**Tarif :** Economy {cfg.famille_tarifaire or 'toutes familles'}",
         "",
         f"**Couverture :** {len(resultats)} combinaisons de dates testées "
         f"(aller et retour d'ici 20 jours, séjour ≤ 10 jours) · **{nb_offres} offres Air France comparées**"
@@ -161,14 +173,15 @@ def ecrire_tableau(cfg: Config, resultats: list[Resultat], periodes, source: str
     lignes.append(f"### 🟢 {len(sous)} combinaison(s) sous le seuil" if sous
                   else "### Aucune combinaison sous le seuil pour l'instant")
     lignes += ["", f"_Les {MAX_LIGNES_TABLEAU} tarifs les plus bas :_", "",
-               "| Aller (NSI) | Retour (CDG) | Séjour | Meilleur prix AF | Seuil | Plus bas vu | Vols | Haute saison |",
-               "|---|---|---:|---:|---:|---:|---|---|"]
+               "| Aller (NSI) | Retour (CDG) | Séjour | Meilleur prix AF | Seuil | Plus bas vu | Vols | Haute saison | Réserver |",
+               "|---|---|---:|---:|---:|---:|---|---|---|"]
     for r in avec_prix[:MAX_LIGNES_TABLEAU]:
         prix = ("🟢 **" + euros(r.meilleure.prix_eur) + "**") if r.sous_seuil else euros(r.meilleure.prix_eur)
         vols = " + ".join(r.meilleure.vols_aller) + " / " + (" + ".join(r.meilleure.vols_retour) or "—")
         bas = (plus_bas.get(r.cle) or {}).get("prix_eur")
         lignes.append(f"| {jour(r.aller)} | {jour(r.retour)} | {r.sejour} j | {prix} | {euros(r.seuil)} | "
-                      f"{euros(bas)} | {vols} | {r.periode.libelle if r.periode else ''} |")
+                      f"{euros(bas)} | {vols} | {r.periode.libelle if r.periode else ''} | "
+                      f"[Air France]({lien_reservation(cfg.origine, cfg.destination, r.aller, r.retour, cfg.adultes)}) |")
     sans_offre = sum(1 for r in resultats if not r.meilleure and not r.erreur)
     if sans_offre:
         lignes += ["", f"_{sans_offre} combinaison(s) sans aucune offre Air France disponible._"]
