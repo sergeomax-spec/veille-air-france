@@ -48,6 +48,8 @@ class Config:
     rappel_apres_heures: float = 24
     alerte_panne_apres_echecs: int = 3
     historique_jours: int = 180
+    requetes_paralleles: int = 4
+    requetes_par_minute: int = 55
 
 
 def _date(valeur) -> dt.date:
@@ -73,6 +75,18 @@ def construire_paires(recherches: dict, aujourdhui: dt.date, maximum: int) -> li
             raise ValueError(f"Date de retour {retour} avant l'aller {aller}")
         paires.add((aller, retour))
 
+    fenetre = recherches.get("fenetre") or {}
+    if fenetre.get("actif"):
+        premier = int(fenetre.get("premier_depart_jours", 0))
+        jours_max = int(fenetre.get("jours_max", 20))
+        smin = max(1, int(fenetre.get("sejour_min_jours", 1)))
+        smax = int(fenetre.get("sejour_max_jours", 10))
+        for decalage in range(premier, jours_max + 1):
+            aller = aujourdhui + dt.timedelta(days=decalage)
+            for duree in range(smin, smax + 1):
+                if decalage + duree <= jours_max:
+                    paires.add((aller, aller + dt.timedelta(days=duree)))
+
     grille = recherches.get("grille") or {}
     if grille.get("actif"):
         debut = int(grille.get("premier_depart_jours", 14))
@@ -83,7 +97,7 @@ def construire_paires(recherches: dict, aujourdhui: dt.date, maximum: int) -> li
             for duree in grille.get("durees_sejour_jours") or [21]:
                 paires.add((aller, aller + dt.timedelta(days=int(duree))))
 
-    futures = sorted(p for p in paires if p[0] > aujourdhui)
+    futures = sorted(p for p in paires if p[0] >= aujourdhui)
     return futures[:maximum]
 
 
@@ -109,6 +123,8 @@ def charger_config(chemin: Path = FICHIER_CONFIG, aujourdhui: dt.date | None = N
         rappel_apres_heures=float(alertes.get("rappel_apres_heures", 24)),
         alerte_panne_apres_echecs=int(alertes.get("alerte_panne_apres_echecs", 3)),
         historique_jours=int(brut.get("historique_jours", 180)),
+        requetes_paralleles=max(1, int(brut.get("requetes_paralleles", 4))),
+        requetes_par_minute=max(1, int(brut.get("requetes_par_minute", 55))),
     )
 
 
