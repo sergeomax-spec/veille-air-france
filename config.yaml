@@ -1,0 +1,55 @@
+# =============================================================
+#  Veille tarifaire Air France — NSI ⇄ CDG (aller-retour)
+#  Modifiable directement sur GitHub (icône crayon ✏️).
+# =============================================================
+
+route:
+  origine: NSI          # Yaoundé Nsimalen (départ de l'aller)
+  destination: CDG      # Paris Charles-de-Gaulle
+compagnie: AF           # Air France uniquement (tous les segments doivent être AF)
+
+# Seuil d'alerte par défaut, en euros, pour l'aller-retour complet.
+# Les périodes de haute saison (fichier haute_saison.csv) peuvent avoir leur propre seuil.
+seuil_eur: 1400
+
+cabine: economy         # economy | premium_economy | business | first
+passagers_adultes: 1
+max_correspondances: 1  # 0 = vols directs uniquement
+
+# Source des tarifs : "duffel" (tarifs NDC Air France en direct) ou "serpapi" (Google Flights)
+fournisseur: duffel
+
+# Dates surveillées
+recherches:
+  # Couples précis (aller depuis NSI, retour depuis CDG). Ajoutez-en autant que voulu.
+  dates_fixes: []
+  #  - {aller: 2027-01-15, retour: 2027-02-05}
+
+  # Grille automatique glissante : départs de J+14 à J+120, tous les 7 jours,
+  # séjours de 21 jours. Augmenter la grille = plus de requêtes par heure.
+  grille:
+    actif: true
+    premier_depart_jours: 14
+    dernier_depart_jours: 120
+    pas_jours: 7
+    durees_sejour_jours: [21]
+
+# Garde-fou : nombre maximum de recherches par passage horaire
+max_recherches_par_execution: 25
+
+# Conversion vers l'euro si la source renvoie une autre devise.
+# Le XAF/XOF est converti automatiquement à la parité fixe (655,957).
+# Format : 1 EUR = x devise
+taux_change:
+  USD: 1.08
+
+alertes:
+  # Après une alerte, nouvelle alerte seulement si le prix baisse encore de X € ...
+  baisse_minimale_eur: 20
+  # ... ou si le tarif est toujours sous le seuil après X heures (rappel)
+  rappel_apres_heures: 24
+  # Prévenir si la source de tarifs échoue N passages de suite
+  alerte_panne_apres_echecs: 3
+
+# Conservation de l'historique des prix (jours)
+historique_jours: 180
