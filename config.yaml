@@ -13,6 +13,9 @@ compagnie: AF           # Air France uniquement (tous les segments doivent être
 seuil_eur: 1400
 
 cabine: economy         # economy | premium_economy | business | first
+
+# Famille tarifaire retenue (aller ET retour) : Light | Standard | Flex — vide = toutes
+famille_tarifaire: Standard
 passagers_adultes: 1
 max_correspondances: 1  # 0 = vols directs uniquement
 
