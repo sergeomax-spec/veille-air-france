@@ -1,0 +1,56 @@
+import datetime as dt
+
+from veille.config import (PeriodeHauteSaison, charger_haute_saison, construire_paires,
+                           enregistrer_haute_saison, seuil_pour, vers_eur)
+from veille.stockage import doit_alerter
+
+AUJ = dt.date(2026, 12, 6)
+
+
+def test_grille_et_dates_fixes():
+    paires = construire_paires({
+        "dates_fixes": [{"aller": "2027-01-15", "retour": "2027-02-05"}, {"aller": "2026-01-01", "retour": "2026-01-10"}],
+        "grille": {"actif": True, "premier_depart_jours": 14, "dernier_depart_jours": 28, "pas_jours": 7,
+                   "durees_sejour_jours": [21]},
+    }, AUJ, 50)
+    assert (dt.date(2027, 1, 15), dt.date(2027, 2, 5)) in paires
+    assert all(a > AUJ for a, _ in paires)          # dates passées ignorées
+    assert len(paires) == 4                          # 3 grille + 1 fixe
+
+
+def test_plafond_recherches():
+    paires = construire_paires({"grille": {"actif": True, "premier_depart_jours": 1, "dernier_depart_jours": 300,
+                                           "pas_jours": 1, "durees_sejour_jours": [7, 14]}}, AUJ, 25)
+    assert len(paires) == 25
+
+
+def test_seuil_haute_saison():
+    ete = PeriodeHauteSaison("Été", dt.date(2027, 7, 1), dt.date(2027, 8, 31), 1650, 1550)
+    noel = PeriodeHauteSaison("Noël", dt.date(2027, 12, 15), dt.date(2028, 1, 5), 1800, None)
+    assert seuil_pour(dt.date(2027, 7, 10), dt.date(2027, 7, 31), [ete, noel], 1400) == (1550, ete)
+    assert seuil_pour(dt.date(2027, 6, 20), dt.date(2027, 7, 5), [ete], 1400) == (1550, ete)  # retour en saison
+    assert seuil_pour(dt.date(2027, 12, 20), dt.date(2028, 1, 10), [noel], 1400) == (1400, noel)  # pas de seuil saisi
+    assert seuil_pour(dt.date(2027, 3, 1), dt.date(2027, 3, 20), [ete, noel], 1400) == (1400, None)
+
+
+def test_conversion_fcfa():
+    assert vers_eur(655957, "XAF", {}) == 1000.0
+    assert vers_eur(1200, "EUR", {}) == 1200.0
+    assert vers_eur(1080, "USD", {"USD": 1.08}) == 1000.0
+
+
+def test_anti_doublons():
+    t0 = dt.datetime(2026, 12, 6, 10, tzinfo=dt.timezone.utc)
+    prec = {"prix_eur": 1300, "horodatage": t0.isoformat()}
+    assert doit_alerter(None, 1300, t0, 20, 24)
+    assert not doit_alerter(prec, 1295, t0 + dt.timedelta(hours=1), 20, 24)   # baisse trop faible
+    assert doit_alerter(prec, 1270, t0 + dt.timedelta(hours=1), 20, 24)       # vraie baisse
+    assert doit_alerter(prec, 1300, t0 + dt.timedelta(hours=24), 20, 24)      # rappel quotidien
+
+
+def test_csv_aller_retour(tmp_path):
+    f = tmp_path / "hs.csv"
+    enregistrer_haute_saison([PeriodeHauteSaison("Été 2027", dt.date(2027, 7, 1), dt.date(2027, 8, 31),
+                                                 1650, None, "test")], f)
+    p = charger_haute_saison(f)[0]
+    assert p.tarif_reference_eur == 1650 and p.seuil_alerte_eur is None and p.libelle == "Été 2027"
