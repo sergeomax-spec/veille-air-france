@@ -5,6 +5,7 @@ import csv
 import datetime as dt
 from dataclasses import dataclass, field
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -103,7 +104,7 @@ def construire_paires(recherches: dict, aujourdhui: dt.date, maximum: int) -> li
 
 def charger_config(chemin: Path = FICHIER_CONFIG, aujourdhui: dt.date | None = None) -> Config:
     brut = yaml.safe_load(chemin.read_text(encoding="utf-8"))
-    aujourdhui = aujourdhui or dt.date.today()
+    aujourdhui = aujourdhui or dt.datetime.now(ZoneInfo("Europe/Paris")).date()  # jour de la demande, heure de Paris
     alertes = brut.get("alertes") or {}
     return Config(
         origine=brut["route"]["origine"].upper(),
