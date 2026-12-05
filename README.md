@@ -2,7 +2,7 @@
 
 Agent automatique hébergé sur GitHub qui :
 
-- vérifie **toutes les heures** les aller-retour **Yaoundé (NSI) → Paris (CDG) → Yaoundé**, **uniquement Air France** (tous les vols vendus sous code AF) ;
+- vérifie **toutes les heures** les aller-retour (aller et retour d'ici 20 jours, séjour de 10 jours maximum) **Yaoundé (NSI) → Paris (CDG) → Yaoundé**, **uniquement Air France** (tous les vols vendus sous code AF) ;
 - vous **alerte** (Telegram et/ou e-mail) dès qu'un tarif passe **sous 1 400 €** ;
 - vous laisse un **espace pour saisir vos tarifs de haute saison**, avec un seuil d'alerte propre à chaque période ;
 - tient un **historique des prix** et un **tableau de bord** (`TABLEAU_DE_BORD.md`) mis à jour à chaque passage.
@@ -84,8 +84,9 @@ Fêtes 2027,2027-12-15,2028-01-05,1800,,
 | Paramètre | Rôle |
 |---|---|
 | `seuil_eur` | seuil par défaut (1 400 €) |
-| `recherches.dates_fixes` | couples précis aller/retour à surveiller |
-| `recherches.grille` | grille glissante : départs de J+14 à J+120, tous les 7 jours, séjours de 21 jours (≈ 16 recherches/heure) |
+| `recherches.fenetre` | **réglage actif** : aller et retour entre aujourd'hui et J+20, séjour de 1 à 10 jours → les 155 combinaisons possibles sont testées à chaque passage |
+| `recherches.dates_fixes` | couples précis aller/retour supplémentaires |
+| `requetes_paralleles` / `requetes_par_minute` | débit vers Duffel (155 recherches ≈ 3 min par passage) |
 | `max_correspondances` | `0` = vols directs uniquement |
 | `max_recherches_par_execution` | garde-fou sur le volume d'appels |
 | `alertes.baisse_minimale_eur` / `rappel_apres_heures` | anti-spam : nouvelle alerte seulement si le prix baisse encore, ou rappel toutes les 24 h |
@@ -95,7 +96,8 @@ Fêtes 2027,2027-12-15,2028-01-05,1800,,
 ## 4. Ce qu'il faut savoir
 
 - **Heure** : le cron GitHub est en UTC et peut avoir quelques minutes de retard aux heures chargées.
-- **Minutes GitHub Actions** : environ 720 passages par mois. En dépôt **privé**, cela tient dans le quota gratuit (2 000 min/mois) si chaque passage reste court. Réduisez la grille si besoin.
+- **Minutes GitHub Actions** : 720 passages par mois d'environ 3 à 4 min chacun, soit plus que le quota gratuit d'un dépôt **privé** (2 000 min/mois). Solutions : passer le dépôt en public (minutes illimitées, les secrets restent cachés) ou espacer les passages (cron `7 */2 * * *` = toutes les 2 h).
+- **Coût Duffel** : 155 recherches par passage. Duffel facture 0,005 $ par recherche au-delà d'un ratio de 1 500 recherches par réservation. Un passage par heure, sans réservation, représente environ 111 000 recherches par mois.
 - **Dépôt inactif** : GitHub suspend les tâches planifiées après 60 jours sans activité sur les dépôts publics. Les commits automatiques de l'historique maintiennent l'activité.
 - **Prix** : prix pour l'ensemble des passagers, taxes incluses, tel que renvoyé par la source. Les tarifs en FCFA sont convertis à la parité fixe 655,957. Le tarif doit être reconfirmé à la réservation.
 - **Panne** : si la source échoue 3 passages de suite, vous recevez une alerte « Veille en panne ».
