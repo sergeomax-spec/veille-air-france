@@ -17,11 +17,13 @@ class Offre:
     depart_retour: str = ""
     escales: int = 0
     uniquement_compagnie: bool = True  # tous les segments vendus par la compagnie surveillée
+    marque: str = ""                   # famille tarifaire (Light, Standard, Flex…)
 
     def resume(self) -> str:
         aller = " + ".join(self.vols_aller) or "?"
         retour = " + ".join(self.vols_retour) or "détail non fourni"
-        txt = f"Aller {aller}"
+        txt = f"[{self.marque}] " if self.marque else ""
+        txt += f"Aller {aller}"
         if self.depart_aller:
             txt += f" (dép. {self.depart_aller})"
         txt += f" · Retour {retour}"
@@ -30,7 +32,14 @@ class Offre:
         return txt
 
 
-def lien_reservation(origine: str, destination: str, aller: dt.date, retour: dt.date) -> str:
-    requete = (f"Flights from {origine} to {destination} on {aller.isoformat()} "
-               f"through {retour.isoformat()} on Air France")
-    return "https://www.google.com/travel/flights?hl=fr&curr=EUR&q=" + urllib.parse.quote(requete)
+def lien_reservation(origine: str, destination: str, aller: dt.date, retour: dt.date, adultes: int = 1) -> str:
+    """Lien direct vers la page d'offres airfrance.fr pour ces dates.
+
+    Ouvert dans un navigateur connecté au compte Flying Blue, il affiche les conditions du membre.
+    """
+    connexions = (f"{origine}:A:{aller:%Y%m%d}>{destination}:A-"
+                  f"{destination}:A:{retour:%Y%m%d}>{origine}:A")
+    pax = f"{adultes}:0:0:0:0:0:0:0"
+    return ("https://wwws.airfrance.fr/search/offers?pax=" + pax
+            + "&cabinClass=ECONOMY&activeConnection=0&connections="
+            + urllib.parse.quote(connexions, safe=":-") + "&bookingFlow=LEISURE")
