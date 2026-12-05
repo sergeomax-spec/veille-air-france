@@ -21,21 +21,34 @@ fournisseur: duffel
 
 # Dates surveillées
 recherches:
-  # Couples précis (aller depuis NSI, retour depuis CDG). Ajoutez-en autant que voulu.
-  dates_fixes: []
-  #  - {aller: 2027-01-15, retour: 2027-02-05}
-
-  # Grille automatique glissante : départs de J+14 à J+120, tous les 7 jours,
-  # séjours de 21 jours. Augmenter la grille = plus de requêtes par heure.
-  grille:
+  # Fenêtre glissante recalculée à chaque passage :
+  # aller ET retour compris entre aujourd'hui et J+20, séjour de 1 à 10 jours.
+  # → toutes les combinaisons possibles sont testées (155 couples de dates).
+  fenetre:
     actif: true
+    premier_depart_jours: 0    # 0 = départ possible dès aujourd'hui
+    jours_max: 20              # le RETOUR doit avoir lieu au plus tard à J+20
+    sejour_min_jours: 1
+    sejour_max_jours: 10
+
+  # Couples précis supplémentaires (facultatif)
+  dates_fixes: []
+  #  - {aller: 2027-01-15, retour: 2027-01-22}
+
+  # Ancienne grille longue durée (désactivée)
+  grille:
+    actif: false
     premier_depart_jours: 14
     dernier_depart_jours: 120
     pas_jours: 7
     durees_sejour_jours: [21]
 
-# Garde-fou : nombre maximum de recherches par passage horaire
-max_recherches_par_execution: 25
+# Garde-fou : nombre maximum de recherches par passage
+max_recherches_par_execution: 200
+
+# Débit vers la source de tarifs (Duffel limite le nombre d'appels par minute)
+requetes_paralleles: 4
+requetes_par_minute: 55
 
 # Conversion vers l'euro si la source renvoie une autre devise.
 # Le XAF/XOF est converti automatiquement à la parité fixe (655,957).
