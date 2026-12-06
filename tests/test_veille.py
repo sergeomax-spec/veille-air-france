@@ -96,7 +96,7 @@ def test_commandes_telegram(monkeypatch):
             {"update_id": 11, "message": {"chat": {"id": 123}, "text": "Recherche"}},
         ]})
     monkeypatch.setattr(commandes.requests, "get", faux_get)
-    assert commandes.lire_commandes("jeton", "123") == (True, False)
+    assert commandes.lire_commandes("jeton", "123") == (True, False, {999})
     assert appels[-1]["offset"] == 12                                       # messages marqués comme lus
 
     def faux_get_inconnu(url, params=None, timeout=None):
@@ -104,7 +104,7 @@ def test_commandes_telegram(monkeypatch):
             return Rep({"result": []})
         return Rep({"result": [{"update_id": 5, "message": {"chat": {"id": 999}, "text": "/recherche"}}]})
     monkeypatch.setattr(commandes.requests, "get", faux_get_inconnu)
-    assert commandes.lire_commandes("jeton", "123") == (False, False)
+    assert commandes.lire_commandes("jeton", "123") == (False, False, {999})
 
 
 def test_rapport_telegram():
