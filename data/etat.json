@@ -1,8 +1,8 @@
 {
   "alertes": {},
-  "echecs_consecutifs": 16,
+  "echecs_consecutifs": 17,
   "plus_bas": {},
-  "dernier_passage": "2026-12-07T07:41:06+00:00",
+  "dernier_passage": "2026-12-07T09:34:31+00:00",
   "dernier_bilan": {
     "combinaisons": 155,
     "offres_af": 0,
