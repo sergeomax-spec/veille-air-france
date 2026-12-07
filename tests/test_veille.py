@@ -120,3 +120,16 @@ def test_rapport_telegram():
     assert "1\u202f159 €" in sujet and "🔎 Recherche demandée" in corps
     assert corps.index("1\u202f159 €") < corps.index("1\u202f500 €")                   # ordre croissant
     assert "sam. 12/12" in corps and "wwws.airfrance.fr" in corps and "🟢" in corps and "⚪️" in corps
+
+
+def test_cle_absente_sans_echec(monkeypatch, tmp_path):
+    from veille import main as m, stockage
+    envoyes = []
+    monkeypatch.delenv("DUFFEL_TOKEN", raising=False)
+    monkeypatch.setattr(m.notifications, "envoyer", lambda s, c: envoyes.append(c) or ["telegram"])
+    monkeypatch.setattr(stockage, "FICHIER_ETAT", tmp_path / "etat.json")
+    monkeypatch.setattr(stockage.charger_etat, "__defaults__", (tmp_path / "etat.json",))
+    monkeypatch.setattr(stockage.enregistrer_etat, "__defaults__", (tmp_path / "etat.json",))
+    assert m.executer("duffel") == 0 and len(envoyes) == 1      # pas d'échec, 1 rappel
+    assert m.executer("duffel") == 0 and len(envoyes) == 1      # pas de 2e rappel le même jour
+    assert m.executer("duffel", a_la_demande=True) == 0 and len(envoyes) == 2   # /recherche : toujours prévenu
