@@ -26,6 +26,7 @@ from .sources import SOURCES, ErreurSource
 
 PARIS = ZoneInfo("Europe/Paris")
 FICHIER_TABLEAU = RACINE / "TABLEAU_DE_BORD.md"
+SECRETS_REQUIS = {"duffel": "DUFFEL_TOKEN", "serpapi": "SERPAPI_KEY"}
 MAX_LIGNES_TABLEAU = 30
 MAX_DATES_PAR_ALERTE = 10
 
@@ -258,6 +259,25 @@ def executer(source_forcee: str | None = None, a_la_demande: bool = False) -> in
         print(f"Source inconnue : {source} (choix : {', '.join(SOURCES)})")
         return 2
     maintenant = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+
+    # Clé de la source absente : on s'arrête tout de suite, sans échec GitHub (pas d'e-mail),
+    # avec au plus un rappel Telegram par jour (ou à chaque /recherche).
+    secret = SECRETS_REQUIS.get(source)
+    if secret and not os.environ.get(secret):
+        etat = stockage.charger_etat()
+        dernier = etat.get("rappel_configuration")
+        if a_la_demande or not dernier or \
+                maintenant - dt.datetime.fromisoformat(dernier) >= dt.timedelta(hours=24):
+            notifications.envoyer(
+                "Veille Air France en attente",
+                f"⚠️ <b>Veille Air France en attente</b>\nLa clé <b>{secret}</b> n'est pas encore "
+                f"enregistrée dans les secrets GitHub : aucune recherche n'a été faite.\n"
+                f"Dès qu'elle sera ajoutée, les résumés toutes les 2 h et /recherche fonctionneront.")
+            etat["rappel_configuration"] = maintenant.isoformat()
+            stockage.enregistrer_etat(etat)
+        print(f"En attente : secret {secret} manquant — aucune recherche lancée.")
+        return 0
+
     print(f"Veille {cfg.origine}⇄{cfg.destination} — {len(cfg.paires)} combinaison(s) de dates — source {source}")
 
     debut = time.monotonic()
